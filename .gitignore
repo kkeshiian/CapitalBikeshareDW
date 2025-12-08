@@ -1,0 +1,27 @@
+# Airflow logs
+airflow/logs/
+airflow/logs/*
+airflow/logs/scheduler/latest
+
+# Databases
+*.db
+
+# Data storage
+data/
+raw/
+tmp/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Virtual environments
+venv/
+.env/
+
+# Streamlit compiled
+.streamlit/
+
+# ML output
+ml/models/
+ml/checkpoints/

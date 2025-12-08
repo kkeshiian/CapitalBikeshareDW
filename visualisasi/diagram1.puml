@@ -1,0 +1,9 @@
+@startuml
+skinparam defaultFontName "Times New Roman"
+skinparam defaultFontSize 14
+skinparam titleFontName "Times New Roman"
+skinparam titleFontSize 18
+skinparam titleFontStyle bold
+
+rectangle "Test Using Times New Roman"
+@enduml
