@@ -18,7 +18,7 @@ default_args = {
 with DAG(
     dag_id="bikeshare_weekly_training",
     description="Weekly retraining of hourly RF model",
-    start_date=datetime(2025, 12, 6),
+    start_date=datetime(2025, 12, 8),
     schedule_interval="0 2 * * MON",   # Senin, jam 3 pagi
     catchup=False,
     default_args=default_args

@@ -5,10 +5,6 @@ import altair as alt
 import json
 import os
 
-
-# =========================================
-# PATH SETTINGS
-# =========================================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DB_PATH = os.path.join(BASE_DIR, "data/warehouse/dw_bikeshare.db")
@@ -16,10 +12,6 @@ DAILY_DATASET = os.path.join(BASE_DIR, "ml/dataset_daily.parquet")
 FORECAST_PATH = os.path.join(BASE_DIR, "ml/forecast_next_7_days.parquet")
 METRICS_PATH = os.path.join(BASE_DIR, "ml/metrics_daily.json")
 
-
-# =========================================
-# HELPER DB READER
-# =========================================
 def load_table(table):
     conn = sqlite3.connect(DB_PATH)
     try:
@@ -28,158 +20,169 @@ def load_table(table):
         conn.close()
     return df
 
-
-# =========================================
-# PAGE CONFIG
-# =========================================
 st.set_page_config(
-    page_title="BikeShare BI + Forecast Dashboard",
+    page_title="BikeShare BI Dashboard",
     layout="wide"
 )
 
-st.title("🚲 BikeShare Analytics Dashboard")
-st.caption("OLAP Warehouse + Machine Learning Forecast")
+st.title("Capital BikeShare BI Dashboard")
 
-
-# =========================================
-# LOAD DATA FROM DATABASE
-# =========================================
-if not os.path.exists(DB_PATH):
-    st.error(f"Database tidak ditemukan: {DB_PATH}")
-    st.stop()
-
-try:
-    mart_daily = load_table("mart_daily_rentals")
-except Exception as e:
-    st.error(f"Gagal membaca mart_daily_rentals: {e}")
-    st.stop()
+#ini load data
+mart_daily = load_table("mart_daily_rentals")
+mart_station = load_table("mart_station_usage")
 
 mart_daily["date_id"] = pd.to_datetime(mart_daily["date_id"])
+mart_station["date_id"] = pd.to_datetime(mart_station["date_id"])
 
+daily_df = pd.read_parquet(DAILY_DATASET)
+daily_df["date"] = pd.to_datetime(daily_df["date"])
 
-# =========================================
-# LOAD FORECAST + METRICS + DATASET DAILY
-# =========================================
 forecast_df = pd.read_parquet(FORECAST_PATH) if os.path.exists(FORECAST_PATH) else None
 metrics = json.load(open(METRICS_PATH)) if os.path.exists(METRICS_PATH) else None
-daily_df = pd.read_parquet(DAILY_DATASET) if os.path.exists(DAILY_DATASET) else None
 
-if forecast_df is not None:
-    forecast_df["date"] = pd.to_datetime(forecast_df["date"])
+st.sidebar.header("Filter Data")
+min_date = mart_daily["date_id"].min()
+max_date = mart_daily["date_id"].max()
+start_filter = st.sidebar.date_input("Start Date", min_date)
+end_filter = st.sidebar.date_input("End Date", max_date)
 
+df_daily_f = mart_daily[
+    (mart_daily["date_id"] >= pd.to_datetime(start_filter)) &
+    (mart_daily["date_id"] <= pd.to_datetime(end_filter))
+]
 
-# =========================================
-# TAB LAYOUT (2 TAB SAJA)
-# =========================================
-tab1, tab2 = st.tabs(["📊 OLAP Dashboard", "🔮 Forecast & Model Performance"])
+df_usage_f = mart_station[
+    (mart_station["date_id"] >= pd.to_datetime(start_filter)) &
+    (mart_station["date_id"] <= pd.to_datetime(end_filter))
+]
 
+df_ml_f = daily_df[
+    (daily_df["date"] >= pd.to_datetime(start_filter)) &
+    (daily_df["date"] <= pd.to_datetime(end_filter))
+]
 
+tab1, tab2 = st.tabs(["OLAP & Data Mart", "Forecasting"])
 
-# --------------------------------------------------------------------
-#   TAB 1 — OLAP DASHBOARD
-# --------------------------------------------------------------------
 with tab1:
-    st.header("📊 OLAP Dashboard — Daily Rentals")
 
-    # KPI
-    col1, col2 = st.columns(2)
-    total_rentals = mart_daily["total_rentals"].sum()
-    avg_duration = mart_daily["avg_duration"].mean()
+    st.subheader("Metrik Penyewaan Sepeda")
+    colA, colB, colC = st.columns(3)
+    colA.metric("Total Penyewaan", f"{df_daily_f['total_rentals'].sum():,}")
+    colB.metric("Rata-rata Durasi Penyewaan", f"{df_daily_f['avg_duration'].mean():.2f} menit")
+    colC.metric("Stasiun Aktif", df_usage_f["station_name"].nunique())
 
-    col1.metric("Total Rentals (Semua Data)", f"{int(total_rentals):,}")
-    col2.metric("Avg Duration (minutes)", f"{avg_duration:.2f}")
+    # =====================================================
+    # TREND LINE CHART
+    # =====================================================
+    st.subheader("Tren Penyewaan Sepeda per Hari")
 
-    # Trend line
-    st.subheader("📈 Trend Total Rentals per Hari")
-    chart = (
-        alt.Chart(mart_daily)
+    trend_chart = (
+        alt.Chart(df_daily_f)
         .mark_line(point=True)
         .encode(
             x="date_id:T",
-            y="total_rentals:Q"
+            y="total_rentals:Q",
+            tooltip=["date_id:T", "total_rentals"]
+        )
+        .interactive()
+        .properties(height=350)
+    )
+    st.altair_chart(trend_chart, use_container_width=True)
+
+    st.subheader("Pengaruh Curah Hujan terhadap Jumlah Penyewaan")
+
+    scatter_chart = (
+        alt.Chart(df_ml_f)
+        .mark_circle(size=60, opacity=0.5)
+        .encode(
+            x="rain_sum:Q",
+            y="total_rentals:Q",
+            color="rain_sum:Q",
+            tooltip=["rain_sum", "total_rentals", "date"]
+        )
+        .interactive()
+        .properties(height=350)
+    )
+    st.altair_chart(scatter_chart, use_container_width=True)
+
+    st.subheader("Aktivitas Stasiun (Pickup & Dropoff)")
+
+    top_station = (
+        df_usage_f.groupby("station_name")[["pickup_counts", "dropoff_counts"]]
+        .sum()
+        .reset_index()
+        .sort_values("pickup_counts", ascending=False)
+        .head(10)
+    )
+
+    bar_chart = (
+        alt.Chart(top_station)
+        .mark_bar()
+        .encode(
+            x="pickup_counts:Q",
+            y=alt.Y("station_name:N", sort="-x"),
+            tooltip=["station_name", "pickup_counts", "dropoff_counts"]
+        )
+        .properties(height=400)
+    )
+    st.altair_chart(bar_chart, use_container_width=True)
+
+    st.subheader("Heatmap Penyewaan Bulanan")
+
+    df_daily_f["month"] = df_daily_f["date_id"].dt.month
+    df_daily_f["day"] = df_daily_f["date_id"].dt.day
+
+    heatmap = (
+        alt.Chart(df_daily_f)
+        .mark_rect()
+        .encode(
+            x="day:O",
+            y="month:O",
+            color="total_rentals:Q",
+            tooltip=["date_id:T", "total_rentals"]
         )
         .properties(height=300)
     )
-    st.altair_chart(chart, use_container_width=True)
 
-    # Sample Data
-    st.subheader("📄 Sample Data")
-    st.dataframe(mart_daily.head(50))
+    st.altair_chart(heatmap, use_container_width=True)
 
-
-
-# --------------------------------------------------------------------
-#   TAB 2 — FORECAST & MODEL PERFORMANCE
-# --------------------------------------------------------------------
 with tab2:
-    st.header("🔮 Forecast 7 Hari + Performance Model")
+
+    st.subheader("Forecast Penyewaan Sepeda (7 hari ke depan)")
 
     if forecast_df is None:
-        st.error("Forecast belum tersedia. Jalankan script ML.")
-        st.stop()
+        st.error("Forecast belum tersedia.")
+    else:
+        if metrics:
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric("MAE", f"{metrics['MAE']:.2f}")
+            col2.metric("RMSE", f"{metrics['RMSE']:.2f}")
+            col3.metric("R²", f"{metrics['R2']:.3f}")
+            col1.metric("MAPE", f"{metrics['MAPE']:.2f}%")
 
-    # --------------------------
-    # KPI Forecast
-    # --------------------------
-    total_fc = forecast_df["forecast_rentals"].sum()
-    peak_row = forecast_df.loc[forecast_df["forecast_rentals"].idxmax()]
+        st.subheader("Perbandingan Actual vs Forecast")
 
-    col1, col2 = st.columns(2)
-    col1.metric("Total Rentals (7 Hari Prediksi)", f"{int(total_fc):,}")
-    col2.metric(
-        "Peak Day",
-        f"{peak_row['date'].date()} — {int(peak_row['forecast_rentals'])} rentals"
-    )
-
-    # --------------------------
-    # KPI Model Performance
-    # --------------------------
-    st.subheader("🤖 Model Performance Metrics")
-
-    if metrics:
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("MAE", f"{metrics['MAE']:.4f}")
-        c2.metric("RMSE", f"{metrics['RMSE']:.4f}")
-        c3.metric("R²", f"{metrics['R2']:.4f}")
-        c4.metric("MAPE", f"{metrics['MAPE']:.2f}%")
-        c5.metric("Train Time", f"{metrics['Train_Time']:.2f} sec")
-
-    st.caption("Nilai semakin kecil = lebih akurat, kecuali R² yang mendekati 1 lebih baik.")
-
-    # --------------------------
-    # Historical vs Forecast
-    # --------------------------
-    st.subheader("📉 Perbandingan Data Real vs Prediksi")
-
-    if daily_df is not None:
-        daily_df["date"] = pd.to_datetime(daily_df["date"])
-
-        hist = daily_df.tail(14)[["date", "total_rentals"]].copy()
-        hist["type"] = "REAL"
+        real = daily_df.tail(14)[["date", "total_rentals"]].copy()
+        real["type"] = "REAL"
 
         fc = forecast_df.rename(columns={"forecast_rentals": "total_rentals"})[
             ["date", "total_rentals"]
         ]
         fc["type"] = "FORECAST"
 
-        merged = pd.concat([hist, fc], ignore_index=True)
+        merged = pd.concat([real, fc], ignore_index=True)
 
-        chart_mix = (
+        mix_chart = (
             alt.Chart(merged)
             .mark_line(point=True)
             .encode(
                 x="date:T",
                 y="total_rentals:Q",
-                color="type:N"
+                color="type:N",
+                tooltip=["date:T", "total_rentals", "type"]
             )
+            .interactive()
             .properties(height=350)
         )
-        st.altair_chart(chart_mix, use_container_width=True)
-    else:
-        st.warning("Dataset real belum ditemukan.")
 
-    # --------------------------
-    # Tabel Forecast
-    # --------------------------
-    st.subheader("📄 Forecast Table")
-    st.dataframe(forecast_df)
+        st.altair_chart(mix_chart, use_container_width=True)

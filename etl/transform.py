@@ -69,25 +69,30 @@ def build_dim_bike():
 
 def build_dim_weather():
     df = pd.read_parquet(STAGING_PATH + "weather_staging.parquet")
+
+    # Konversi time → date
     df["date"] = pd.to_datetime(df["time"]).dt.date
 
+    # Aggregate harian
     df_dim = df.groupby("date").agg({
         "temperature_2m": "mean",
         "rain": "sum",
         "precipitation": "sum"
     }).reset_index()
 
+    # Rename kolom sesuai kebutuhan
     df_dim.rename(columns={
-        "date": "weather_code",
+        "date": "date_id",
         "temperature_2m": "temperature_mean",
         "rain": "rain_sum",
         "precipitation": "precipitation_sum"
     }, inplace=True)
 
-    df_dim["description"] = np.where(df_dim["rain_sum"] > 0, "rainy", "clear")
+    # Determine weather category sederhana
+    df_dim["weather_code"] = np.where(df_dim["rain_sum"] > 0, "rain", "clear")
 
     df_dim.to_parquet(CLEAN_PATH + "dim_weather.parquet", index=False)
-    print("✓ dim_weather created")
+    print("✓ dim_weather created (fixed)")
 
 
 # ======================================================
@@ -98,16 +103,20 @@ def build_fact_usage():
     freq = pd.read_parquet(STAGING_PATH + "freq_staging.parquet")
     stations = pd.read_parquet(STAGING_PATH + "station_staging.parquet")
 
-    # Map station name → station_id
+    # Join station
     freq = freq.merge(
         stations[["station_name", "station_id"]],
         on="station_name",
         how="left"
     )
 
+    # Buat kolom date_id DULU (WAJIB!)
     freq["date_id"] = pd.to_datetime(freq["date"])
-    freq["weather_code"] = freq["date_id"]
 
+    # Weather_code = tanggal (untuk join ke dim_weather)
+    freq["weather_code"] = freq["date_id"].dt.date
+
+    # Primary key
     freq["usage_id"] = range(1, len(freq) + 1)
 
     df_fact = freq[[
@@ -122,15 +131,17 @@ def build_fact_usage():
     df_fact.to_parquet(CLEAN_PATH + "fact_usage.parquet", index=False)
     print("✓ fact_usage created")
 
-
 def build_fact_rent():
     df = pd.read_parquet(STAGING_PATH + "rent_staging.parquet")
 
     df["started_at"] = pd.to_datetime(df["started_at"])
-    df["ended_at"] = pd.to_datetime(df["ended_at"])
+    df["ended_at"]   = pd.to_datetime(df["ended_at"])
 
+    # Buat date_id DULU (WAJIB!)
     df["date_id"] = df["started_at"]
-    df["weather_code"] = df["date_id"]
+
+    # Weather_code = tanggal
+    df["weather_code"] = df["date_id"].dt.date
 
     df["duration"] = (df["ended_at"] - df["started_at"]).dt.total_seconds() / 60
 
@@ -154,7 +165,6 @@ def build_fact_rent():
 
     df_fact.to_parquet(CLEAN_PATH + "fact_rent.parquet", index=False)
     print("✓ fact_rent created")
-
 
 # ======================================================
 # ===================== MAIN ===========================

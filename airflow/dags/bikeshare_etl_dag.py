@@ -29,7 +29,7 @@ with DAG(
     dag_id="bikeshare_daily",
     description="Daily ETL + Build Dataset Hourly + Forecast 7 Days",
     schedule_interval="0 2 * * *",
-    start_date=datetime(2025, 12, 6),   # ← PENTING!!!
+    start_date=datetime(2025, 12, 8),   # ← PENTING!!!
     catchup=False,
     max_active_runs=1,
     default_args=default_args
